@@ -1,10 +1,12 @@
 from typing import Optional, Tuple
 
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, ResourceNotFoundError, ValidationAppError
 from app.models.product import Product
+from app.models.purchase_order import PurchaseOrderItem
 from app.models.supplier import Supplier
 from app.models.user import User
 from app.schemas.product import ProductCreate, ProductUpdate, StockAdjustmentRequest
@@ -152,20 +154,45 @@ def update_product(db: Session, user: User, product_id: int, payload: ProductUpd
 
 
 def delete_product(db: Session, user: User, product_id: int) -> None:
-    """Delete a product inside the user's workspace."""
+    """Delete a product inside the user's workspace if not referenced by purchase orders."""
     product = get_product_or_404(db, user.workspace_id, product_id)
     sku = product.sku
-    db.delete(product)
-    record_activity(
-        db=db,
-        workspace_id=user.workspace_id,
-        user_id=user.id,
-        action="product.deleted",
-        entity_type="product",
-        entity_id=product_id,
-        summary=f"Deleted product {sku}.",
+
+    referenced_item = (
+        db.query(PurchaseOrderItem.id)
+        .filter(
+            PurchaseOrderItem.workspace_id == user.workspace_id,
+            PurchaseOrderItem.product_id == product.id,
+        )
+        .first()
     )
-    db.commit()
+    if referenced_item is not None:
+        raise ConflictError(
+            f"Cannot delete product '{sku}' because it is referenced by existing purchase orders.",
+            {"product_id": product_id, "sku": sku},
+        )
+
+    try:
+        db.delete(product)
+        record_activity(
+            db=db,
+            workspace_id=user.workspace_id,
+            user_id=user.id,
+            action="product.deleted",
+            entity_type="product",
+            entity_id=product_id,
+            summary=f"Deleted product {sku}.",
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ConflictError(
+            f"Cannot delete product '{sku}' because it is referenced by other records.",
+            {"product_id": product_id, "sku": sku},
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
 
 
 def adjust_product_stock(

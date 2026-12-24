@@ -5,7 +5,7 @@ from collections.abc import Generator
 import pytest
 from dotenv import dotenv_values
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.base import Base
@@ -49,13 +49,9 @@ def pg_client() -> Generator[TestClient, None, None]:
         admin_engine.dispose()
         pytest.skip(f"PostgreSQL server unreachable in current environment: {type(exc).__name__}")
 
-    test_engine = create_engine(pg_url, pool_pre_ping=True)
-
-    @event.listens_for(test_engine, "connect")
-    def _set_search_path(dbapi_connection, _connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute(f'SET search_path TO "{schema_name}", public')
-        cursor.close()
+    test_engine = create_engine(pg_url, pool_pre_ping=True).execution_options(
+        schema_translate_map={None: schema_name}
+    )
     TestingSessionLocal = sessionmaker(bind=test_engine, autocommit=False, autoflush=False, class_=Session)
     Base.metadata.create_all(bind=test_engine)
 
