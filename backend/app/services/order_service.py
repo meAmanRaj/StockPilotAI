@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, Tuple
 
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.exceptions import ConflictError, ResourceNotFoundError, ValidationAppError
 from app.models.product import Product
@@ -198,9 +198,9 @@ def receive_purchase_order(db: Session, user: User, order_id: int) -> PurchaseOr
     try:
         order = (
             db.query(PurchaseOrder)
-            .options(joinedload(PurchaseOrder.items))
+            .options(selectinload(PurchaseOrder.items))
             .filter(PurchaseOrder.id == order_id, PurchaseOrder.workspace_id == user.workspace_id)
-            .with_for_update()
+            .with_for_update(of=PurchaseOrder)
             .first()
         )
         if order is None:
@@ -211,11 +211,12 @@ def receive_purchase_order(db: Session, user: User, order_id: int) -> PurchaseOr
                 f"Only approved orders can be received (current status: {order.status.value})."
             )
 
-        product_ids = [item.product_id for item in order.items]
+        product_ids = sorted({item.product_id for item in order.items})
         locked_products = (
             db.query(Product)
             .filter(Product.workspace_id == user.workspace_id, Product.id.in_(product_ids))
-            .with_for_update()
+            .order_by(Product.id.asc())
+            .with_for_update(of=Product)
             .all()
         )
         products_by_id = {p.id: p for p in locked_products}

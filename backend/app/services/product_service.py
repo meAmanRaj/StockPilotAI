@@ -179,7 +179,7 @@ def adjust_product_stock(
         product = (
             db.query(Product)
             .filter(Product.id == product_id, Product.workspace_id == user.workspace_id)
-            .with_for_update()
+            .with_for_update(of=Product)
             .first()
         )
         if product is None:
